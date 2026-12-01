@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>书架清单复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f9f6ef;color:#302f2b;font:16px/1.6 system-ui,sans-serif}main{max-width:1030px;margin:auto;padding:38px 30px 60px}header{padding-bottom:16px;border-bottom:2px solid #333e38}h1,h2,p{margin:0}h1{font:600 clamp(28px,4vw,43px)/1.4 Georgia,serif}header p{color:#575951;margin-top:6px}.inputs{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:22px 0 12px}label{display:block;font-weight:650}textarea{display:block;width:100%;resize:vertical;min-height:145px;white-space:pre;overflow:auto;font:15px/1.6 ui-monospace,monospace;color:inherit;background:#fffcf7;border:1px solid #b1b0a6;border-radius:6px;padding:12px;margin-top:6px;tab-size:6}button{font:600 16px/1.5 inherit;font-family:inherit;font-size:16px;border:1px solid #525e52;border-radius:5px;color:#28352b;background:transparent;min-height:42px;padding:7px 18px;cursor:pointer}button.primary{background:#305945;border-color:#305945;color:white}button:hover{filter:brightness(.92)}:focus-visible{outline:3px solid #aa632b;outline-offset:2px}.actions{display:flex;gap:8px;flex-wrap:wrap}section{margin-top:28px}h2{font-size:21px}#status{font-weight:600;margin:8px 0}#status.error{color:#8d3019;white-space:pre-line}.diff{border-top:1px solid #c2c0b5;padding:9px 0;display:grid;grid-template-columns:7em 6em 1fr;gap:6px;align-items:baseline}.diff span:last-child{white-space:pre-wrap;overflow-wrap:anywhere}.id{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.kind{font-weight:700;color:#315c48}@media(max-width:680px){main{padding:22px 16px 42px}.inputs{grid-template-columns:1fr;gap:12px}textarea{min-height:112px}.diff{grid-template-columns:5em 1fr}.diff span:last-child{grid-column:1/-1}}
+</style><main><header><h1>书架清单复核</h1><p>把两版清单从表格复制到下方，按第一列编号匹配。首行保留列名，列间使用制表符。</p></header>
+<div class="inputs"><label>旧版清单<textarea id="old" spellcheck="false"></textarea></label><label>新版清单<textarea id="updated" spellcheck="false"></textarea></label></div>
+<div class="actions"><button class="primary" id="compare">比较两版</button><button id="restore">恢复虚构示例</button></div>
+<section aria-live="polite"><h2>差异记录</h2><p id="status"></p><div id="changes"></div></section></main>
+<script>
+'use strict';
+const oldSample='编号\t书名\t书架\nB01\t月台上的种子\t南架\nB02\t风筝收藏记\t东架\nB03\t雨天的玻璃房\t北架';
+const newSample='编号\t书名\t书架\nB03\t雨天的玻璃房\t北架\nB01\t月台上的种子\t西架\nB04\t折纸海岸\t中架';
+const element=id=>document.getElementById(id);
+function readTable(input,label){
+ const lines=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
+ while(lines.length && lines[lines.length-1]==='')lines.pop();
+ if(!lines.length)throw Error(label+'为空，请填写列名。仅有列名可表示空清单。');
+ const names=lines.shift().split('\t').map(cell=>cell.trim());
+ if(names.length<2||names.some(name=>!name)||new Set(names).size!==names.length)throw Error(label+'第 1 行需要至少两个非空、互不重复的列名，用制表符分隔。');
+ const entries=new Map();
+ lines.forEach((line,i)=>{
+  const cells=line.split('\t'),at=label+'第 '+(i+2)+' 行';
+  if(cells.length!==names.length)throw Error(at+'有 '+cells.length+' 列，表头有 '+names.length+' 列。');
+  const id=cells[0].trim();
+  if(!id)throw Error(at+'缺少编号。');
+  if(entries.has(id))throw Error(at+'编号重复：'+id+'，首次出现于第 '+entries.get(id).line+' 行。');
+  entries.set(id,{cells,line:i+2});
+ });
+ return {names,entries};
+}
+function showChange(parent,id,kind,detail){
+ const row=document.createElement('div');row.className='diff';
+ for(const [value,style] of [[id,'id'],[kind,'kind'],[detail,'']]){
+  const cell=document.createElement('span');cell.className=style;cell.textContent=value;row.append(cell)
+ }
+ parent.append(row);
+}
+function printValue(s){return s===''?'（空值）':JSON.stringify(s)}
+function compare(){
+ const status=element('status'),changes=element('changes');changes.replaceChildren();status.className='';
+ try{
+  const old=readTable(element('old').value,'旧版'),next=readTable(element('updated').value,'新版');
+  if(JSON.stringify(old.names)!==JSON.stringify(next.names))throw Error('两版列名或顺序不同，请对齐表头后重新比较。');
+  const details=row=>old.names.slice(1).map((name,i)=>name+' '+printValue(row.cells[i+1])).join('、');
+  let added=0,removed=0,modified=0,same=0;
+  for(const [id,before] of old.entries){
+   const after=next.entries.get(id);
+   if(!after){removed++;showChange(changes,id,'移除',details(before));continue}
+   const edits=[];
+   old.names.slice(1).forEach((name,i)=>{const a=before.cells[i+1],b=after.cells[i+1];if(a!==b)edits.push(name+'　'+printValue(a)+' → '+printValue(b))});
+   if(edits.length){modified++;showChange(changes,id,'修改',edits.join('\n'))}else{same++}
+  }
+  for(const [id,row] of next.entries)if(!old.entries.has(id)){added++;showChange(changes,id,'新增',details(row))}
+  status.textContent='新增 '+added+'　移除 '+removed+'　修改 '+modified+'　未变 '+same;
+ }catch(err){changes.replaceChildren();status.className='error';status.textContent=err.message}
+}
+function loadSample(){element('old').value=oldSample;element('updated').value=newSample;compare()}
+for(const id of ['old','updated'])element(id).oninput=()=>{element('changes').replaceChildren();element('status').className='';element('status').textContent='清单已更改，请重新比较。'};
+element('compare').onclick=compare;element('restore').onclick=loadSample;loadSample();
+</script></html>
